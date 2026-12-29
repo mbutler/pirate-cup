@@ -1,4 +1,5 @@
 import { PERSONALITY_LABELS, type CaptainPersonalities } from '../../core/ai/Personality';
+import { DEFAULT_SHIP_COLORS, type ShipColor } from '../../core/config/GameConfig';
 import {
     hullDamageLook,
     hullPoints,
@@ -32,6 +33,7 @@ export interface HudSnapshot {
     activePlayerId: string | null;
     activeShip: ShipState | null;
     ships: ShipState[];
+    shipColors: readonly ShipColor[];
     headline: string;
     detail: string;
     controls: string;
@@ -45,6 +47,80 @@ export interface HudSnapshot {
     attacksQueued: number;
     locked: boolean;
     chooseFlog?: boolean;
+}
+
+type FleetSnapshot = Pick<
+    HudSnapshot,
+    | 'ships'
+    | 'shipColors'
+    | 'displacedCrew'
+    | 'computerCaptains'
+    | 'personalities'
+    | 'activePlayerId'
+    | 'winnerId'
+    | 'lapsToWin'
+>;
+
+export function renderFleet(snapshot: FleetSnapshot): string {
+    const rows: string[] = [];
+    const present = new Set(snapshot.displacedCrew.map((crew) => crew.id));
+
+    function addRow(
+        id: string,
+        color: ShipColor,
+        status: string,
+        icon?: string,
+        style = '',
+    ) {
+        present.add(id);
+        const label = id.replace('player-', 'P');
+        const personality = snapshot.computerCaptains.includes(id)
+            ? ` · ${PERSONALITY_LABELS[snapshot.personalities[id] ?? 'racer']}`
+            : '';
+        const marker = icon === undefined ? '' : '<i></i>';
+        rows.push(`<div class="fleet-ship ${style}" style="--ship-color:${SHIP_COLORS[color]}">${shipIcon(color, icon)}<div><strong>${color} <small>${label}${personality}</small></strong><span>${status}</span></div>${marker}</div>`);
+    }
+
+    // Standings list racing ships first. Only show a wreck if its captain
+    // has no other ship, dinghy or earlier wreck in the standings.
+    snapshot.ships.forEach((ship, index) => {
+        if (ship.destroyed && present.has(ship.ownerId)) return;
+        const lap = Math.min(ship.lapsCompleted + 1, snapshot.lapsToWin);
+        const status = ship.destroyed
+            ? 'Wrecked'
+            : ship.id === snapshot.winnerId
+              ? 'Winner'
+              : `#${index + 1} · Lap ${lap}/${snapshot.lapsToWin} · Hull ${hullPoints(ship.hull)}${ship.rowers.temperament === 'mutiny' ? ' · Mutiny' : ''}`;
+        addRow(
+            ship.ownerId,
+            ship.color,
+            status,
+            hullIconClass(ship),
+            ship.destroyed ? 'is-wrecked' : ship.id === snapshot.activePlayerId ? 'is-active' : '',
+        );
+    });
+
+    // Retiring after a hijack can leave a captain without even a wreck.
+    for (let i = 0; i < snapshot.ships.length; i++) {
+        const id = `player-${i + 1}`;
+        if (!present.has(id)) {
+            addRow(
+                id,
+                snapshot.shipColors[i] ?? DEFAULT_SHIP_COLORS[i],
+                'Out of race',
+                'is-wreck',
+                'is-wrecked',
+            );
+        }
+    }
+    for (const crew of snapshot.displacedCrew) {
+        addRow(
+            crew.id,
+            crew.color,
+            `Crew afloat · ${crew.captainHp + crew.boarderHp} health · ${crew.lapsCompleted} laps`,
+        );
+    }
+    return rows.join('');
 }
 
 export class GameHud {
@@ -132,33 +208,7 @@ export class GameHud {
 
     render(snapshot: HudSnapshot) {
         const ship = snapshot.activeShip;
-        replaceContent(
-            this.fleet,
-            snapshot.ships
-                .filter(
-                    (racer) =>
-                        !racer.destroyed ||
-                        (!snapshot.displacedCrew.some(
-                            (crew) => crew.id === racer.ownerId,
-                        ) &&
-                            !snapshot.ships.some(
-                                (other) =>
-                                    !other.destroyed &&
-                                    other.ownerId === racer.ownerId,
-                            )),
-                )
-                .map(
-                    (racer, i) =>
-                        `<div class="fleet-ship ${racer.id === snapshot.activePlayerId ? 'is-active' : ''} ${racer.destroyed ? 'is-wrecked' : ''}" style="--ship-color:${SHIP_COLORS[racer.color]}">${shipIcon(racer.color, hullIconClass(racer))}<div><strong>${racer.color} <small>${racer.ownerId.replace('player-', 'P')}${snapshot.computerCaptains.includes(racer.ownerId) ? ` · ${PERSONALITY_LABELS[snapshot.personalities[racer.ownerId] ?? 'racer']}` : ''}</small></strong><span>${racer.destroyed ? (snapshot.displacedCrew.some((crew) => crew.id === racer.ownerId) ? 'Crew afloat' : 'Wrecked') : racer.id === snapshot.winnerId ? 'Winner' : `#${i + 1} · Lap ${Math.min(racer.lapsCompleted + 1, snapshot.lapsToWin)}/${snapshot.lapsToWin} · Hull ${hullPoints(racer.hull)}${racer.rowers.temperament === 'mutiny' ? ' · Mutiny' : ''}`}</span></div><i></i></div>`,
-                )
-                .join('') +
-                snapshot.displacedCrew
-                    .map(
-                        (crew) =>
-                            `<div class="fleet-ship" style="--ship-color:${SHIP_COLORS[crew.color]}">${shipIcon(crew.color)}<div><strong>${crew.color} <small>${crew.id.replace('player-', 'P')}${snapshot.computerCaptains.includes(crew.id) ? ` · ${PERSONALITY_LABELS[snapshot.personalities[crew.id] ?? 'racer']}` : ''}</small></strong><span>Crew afloat · ${crew.captainHp + crew.boarderHp} health · ${crew.lapsCompleted} laps</span></div></div>`,
-                    )
-                    .join(''),
-        );
+        replaceContent(this.fleet, renderFleet(snapshot));
         this.status.textContent = `ROUND ${String(snapshot.turn).padStart(2, '0')}`;
         if (snapshot.log !== this.previousLog) {
             this.previousLog = snapshot.log;

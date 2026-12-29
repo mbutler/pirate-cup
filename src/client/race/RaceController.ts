@@ -984,6 +984,7 @@ export class RaceController {
             activePlayerId: this.session.state.activePlayerId,
             activeShip: ship,
             ships: raceStandings(this.session.state),
+            shipColors: this.session.state.config.shipColors,
             lapsToWin: this.session.state.config.lapsToWin,
             winnerId: this.session.state.winnerId,
             mode: this.presentingEvent ? 'busy' : this.mode.kind,
